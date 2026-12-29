@@ -1,3 +1,4 @@
+import random
 import time
 from collections.abc import Callable, Iterable
 from typing import Any, NoReturn, Protocol, cast, runtime_checkable
@@ -193,6 +194,7 @@ class RetryMixin:
         retry_min_wait: int = 8,
         retry_max_wait: int = 64,
         retry_multiplier: float = 2.0,
+        retry_jitter: float = 0.25,
         retry_listener: RetryListener | None = None,
         timeout: float | None = None,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
@@ -252,7 +254,13 @@ class RetryMixin:
 
         def wait(retry_state: RetryCallState) -> float:
             error = retry_state.outcome.exception() if retry_state.outcome else None
-            return max(exponential_wait(retry_state), retry_after_seconds(error))
+            base_wait = exponential_wait(retry_state)
+            if retry_jitter > 0 and base_wait > 0:
+                factor = 1.0 + random.uniform(-retry_jitter, retry_jitter)
+                jittered = max(0.0, base_wait * factor)
+                cap = max(retry_max_wait, retry_min_wait)
+                base_wait = min(jittered, cap) if cap > 0 else jittered
+            return max(base_wait, retry_after_seconds(error))
 
         clock = _AttemptClock()
         retry_decorator: Callable[[Callable[..., Any]], Callable[..., Any]] = retry(

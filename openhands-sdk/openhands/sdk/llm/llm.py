@@ -84,6 +84,10 @@ from openhands.sdk.trajectory.capture import (
     record_response,
     record_stream,
 )
+from openhands.sdk.llm.utils.concurrency import (
+    async_llm_concurrency_slot,
+    llm_concurrency_slot,
+)
 from openhands.sdk.utils.deprecation import warn_deprecated
 from openhands.sdk.utils.pydantic_secrets import SecretField
 
@@ -2131,7 +2135,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             return resp, attempt_id, provider_usage
 
         try:
-            result, attempt_id, provider_usage = _one_attempt()
+            with llm_concurrency_slot(self.base_url, self.model):
+                result, attempt_id, provider_usage = _one_attempt()
             return self._build_completion_result(
                 result, session, attempt_id=attempt_id, provider_usage=provider_usage
             )
@@ -2274,7 +2279,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             return resp, attempt_id, provider_usage
 
         try:
-            result, attempt_id, provider_usage = await _one_attempt()
+            async with async_llm_concurrency_slot(self.base_url, self.model):
+                result, attempt_id, provider_usage = await _one_attempt()
             return self._build_completion_result(
                 result, session, attempt_id=attempt_id, provider_usage=provider_usage
             )
@@ -2494,7 +2500,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             raise AssertionError(f"Expected ResponsesAPIResponse, got {type(ret)}")
 
         try:
-            result, attempt_id, provider_usage = _one_attempt()
+            with llm_concurrency_slot(self.base_url, self.model):
+                result, attempt_id, provider_usage = _one_attempt()
             return self._build_responses_result(
                 result, session, attempt_id=attempt_id, provider_usage=provider_usage
             )
@@ -2729,7 +2736,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             raise AssertionError(f"Expected ResponsesAPIResponse, got {type(ret)}")
 
         try:
-            result, attempt_id, provider_usage = await _one_attempt()
+            async with async_llm_concurrency_slot(self.base_url, self.model):
+                result, attempt_id, provider_usage = await _one_attempt()
             return self._build_responses_result(
                 result, session, attempt_id=attempt_id, provider_usage=provider_usage
             )

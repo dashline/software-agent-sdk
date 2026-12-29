@@ -81,6 +81,7 @@ def test_retry_wait_and_attempt_count(asynchronous, hint, expected_wait):
     decorator = RetryMixin().retry_decorator(
         num_retries=3,
         retry_exceptions=(RateLimitError,),
+        retry_jitter=0.0,
         retry_listener=lambda *args: events.append(args),
     )
 
@@ -193,6 +194,7 @@ def test_missing_hint_preserves_existing_backoff_when_min_exceeds_max():
         retry_exceptions=(RateLimitError,),
         retry_min_wait=8,
         retry_max_wait=0,
+        retry_jitter=0.0,
     )
     def attempt():
         calls.append(1)
@@ -203,3 +205,51 @@ def test_missing_hint_preserves_existing_backoff_when_min_exceeds_max():
         attempt()
     assert len(calls) == 2
     assert waits == [8]
+
+
+def test_retry_jitter_spreads_waits_and_respects_bounds():
+    samples = []
+    for _ in range(25):
+        waits = []
+
+        @RetryMixin().retry_decorator(
+            num_retries=3,
+            retry_exceptions=(RateLimitError,),
+            retry_min_wait=8,
+            retry_max_wait=16,
+            retry_multiplier=8.0,
+            retry_jitter=0.25,
+        )
+        def attempt():
+            raise rate_limit()
+
+        cast(Any, attempt).retry.sleep = waits.append
+        with pytest.raises(RateLimitError):
+            attempt()
+        assert len(waits) == 2
+        assert 6.0 <= waits[0] <= 10.0
+        assert 12.0 <= waits[1] <= 16.0
+        samples.append(waits[0])
+
+    assert len({round(v, 4) for v in samples}) > 1
+
+
+def test_retry_jitter_honors_retry_after_floor():
+    waits = []
+
+    @RetryMixin().retry_decorator(
+        num_retries=3,
+        retry_exceptions=(RateLimitError,),
+        retry_min_wait=8,
+        retry_max_wait=64,
+        retry_multiplier=2.0,
+        retry_jitter=0.25,
+    )
+    def attempt():
+        raise rate_limit({"retry-after": "15"})
+
+    cast(Any, attempt).retry.sleep = waits.append
+    with pytest.raises(RateLimitError):
+        attempt()
+    assert waits == [15.0, 15.0]
+
