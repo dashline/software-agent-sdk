@@ -189,16 +189,29 @@ class RunSlot:
 
     @classmethod
     async def acquire(
-        cls, semaphore: asyncio.Semaphore | None, *, wait: bool = False
+        cls,
+        semaphore: asyncio.Semaphore | None,
+        *,
+        wait: bool = False,
+        wait_timeout: float = 0.0,
     ) -> "RunSlot":
         if semaphore is not None:
             if not wait:
                 # acquire() cannot suspend when capacity is available, so this
                 # check-and-acquire is atomic on the server's event loop.
                 if semaphore.locked():
-                    raise ConversationRunLimitExceeded(
-                        "Conversation run limit reached. Retry the request later."
-                    )
+                    if wait_timeout <= 0:
+                        raise ConversationRunLimitExceeded(
+                            "Conversation run limit reached. Retry the request later."
+                        )
+                    try:
+                        async with asyncio.timeout(wait_timeout):
+                            await semaphore.acquire()
+                    except TimeoutError:
+                        raise ConversationRunLimitExceeded(
+                            "Conversation run limit reached. Retry the request later."
+                        ) from None
+                    return cls(_RunPermit(semaphore))
             # ``wait=True`` is for a continuation whose message the caller was
             # already told was accepted (a re-armed run). It blocks for a token
             # instead of turning into a spurious 429 that would strand input.

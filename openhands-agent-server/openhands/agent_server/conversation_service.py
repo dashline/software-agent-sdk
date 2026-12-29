@@ -652,6 +652,7 @@ class ConversationService:
     stores: ServerStores | None = None
     owner_instance_id: str = field(default_factory=lambda: uuid4().hex)
     max_concurrent_runs: int = 10
+    run_slot_wait_timeout_seconds: float = 0.0
     lease_ttl_seconds: float = DEFAULT_LEASE_TTL_SECONDS
     conversation_idle_ttl_seconds: float | None = None
     conversation_worktree_root: Path = field(
@@ -1753,7 +1754,10 @@ class ConversationService:
                     conversation_id, request
                 )
 
-        with await RunSlot.acquire(self._run_semaphore) as run_slot:
+        with await RunSlot.acquire(
+            self._run_semaphore,
+            wait_timeout=self.run_slot_wait_timeout_seconds,
+        ) as run_slot:
             return await self._create_conversation(
                 request,
                 conversation_id,
@@ -2563,7 +2567,10 @@ class ConversationService:
 
         # Admission first, as in a normal start: a full server refuses the
         # launch before a worktree or the child's persistence directory exists.
-        with await RunSlot.acquire(self._run_semaphore) as run_slot:
+        with await RunSlot.acquire(
+            self._run_semaphore,
+            wait_timeout=self.run_slot_wait_timeout_seconds,
+        ) as run_slot:
             parent_stored = parent_service.stored
             parent_agent = cast(AgentBase, parent_service.get_conversation().agent)
             # A child spends under the same cap as its parent.
@@ -2964,6 +2971,7 @@ class ConversationService:
             ),
             stores=stores,
             max_concurrent_runs=config.max_concurrent_runs,
+            run_slot_wait_timeout_seconds=config.run_slot_wait_timeout_seconds,
             lease_ttl_seconds=config.lease_ttl_seconds,
             conversation_idle_ttl_seconds=config.conversation_idle_ttl_seconds,
             conversation_worktree_root=config.conversation_worktree_root,

@@ -399,6 +399,15 @@ class Config(BaseModel):
             "When full, create and run requests are rejected with HTTP 429."
         ),
     )
+    run_slot_wait_timeout_seconds: float = Field(
+        default=0.0,
+        ge=0.0,
+        description=(
+            "Maximum seconds a conversation start or child launch waits for a "
+            "free run slot before failing with HTTP 429. Defaults to 0.0 "
+            "(immediate 429)."
+        ),
+    )
     secret_key: SecretStr | None = Field(
         default_factory=_default_secret_key,
         description=(
