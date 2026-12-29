@@ -435,3 +435,48 @@ def test_include_default_tools_serialization_default() -> None:
     # Default should include FinishTool only; ThinkTool is opt-in
     assert "include_default_tools" in agent_dict
     assert set(agent_dict["include_default_tools"]) == {"FinishTool"}
+
+
+def test_agent_router_llm_cipher_roundtrip() -> None:
+    """RouterLLM inside Agent preserves route secrets across cipher round-trip."""
+    from pydantic import SecretStr
+
+    from openhands.sdk.llm import RouterLLM
+    from openhands.sdk.utils.cipher import Cipher
+
+    router = RouterLLM(
+        llms_for_routing={
+            "primary": LLM(
+                model="openai/test-primary",
+                base_url="https://example.invalid/v1",
+                api_key=SecretStr("sk-primary-secret"),
+                usage_id="primary",
+            ),
+            "secondary": LLM(
+                model="openai/test-secondary",
+                base_url="https://example.invalid/v1",
+                api_key=SecretStr("sk-secondary-secret"),
+                usage_id="secondary",
+            ),
+        }
+    )
+    agent = Agent(llm=router, tools=[])
+    cipher = Cipher(secret_key="router-cipher-roundtrip-key")
+
+    agent_json = agent.model_dump_json(context={"cipher": cipher})
+    raw = json.loads(agent_json)
+    assert raw["llm"]["llms_for_routing"]["primary"]["api_key"] != "sk-primary-secret"
+    assert (
+        raw["llm"]["llms_for_routing"]["secondary"]["api_key"] != "sk-secondary-secret"
+    )
+
+    restored = AgentBase.model_validate_json(agent_json, context={"cipher": cipher})
+    assert isinstance(restored, Agent)
+    assert isinstance(restored.llm, RouterLLM)
+    primary_key = restored.llm.llms_for_routing["primary"].api_key
+    secondary_key = restored.llm.llms_for_routing["secondary"].api_key
+    assert isinstance(primary_key, SecretStr)
+    assert isinstance(secondary_key, SecretStr)
+    assert primary_key.get_secret_value() == "sk-primary-secret"
+    assert secondary_key.get_secret_value() == "sk-secondary-secret"
+
