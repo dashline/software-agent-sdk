@@ -1,9 +1,9 @@
 import os
 from collections.abc import Sequence
 from enum import Enum
-from typing import Final
+from typing import Any, Final
 
-from pydantic import Field, model_validator
+from pydantic import Field, SerializeAsAny, ValidationInfo, model_validator
 
 from openhands.sdk.context.condenser.base import (
     CondensationRequirement,
@@ -60,7 +60,7 @@ class LLMSummarizingCondenser(RollingCondenser):
     it is the same as the one defined in this condenser.
     """
 
-    llm: LLM
+    llm: SerializeAsAny[LLM]
     max_size: int = Field(default=240, gt=0)
     max_tokens: int | None = None
 
@@ -85,6 +85,18 @@ class LLMSummarizingCondenser(RollingCondenser):
     """When performing hard context reset, if the summarization fails, reduce the max
     size of each event string by this factor and retry.
     """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _validate_router_llm(cls, data: Any, info: ValidationInfo) -> Any:
+        if isinstance(data, dict):
+            llm = data.get("llm")
+            if isinstance(llm, dict) and "llms_for_routing" in llm:
+                from openhands.sdk.llm.router import RouterLLM
+
+                data = dict(data)
+                data["llm"] = RouterLLM.model_validate_router(llm, context=info.context)
+        return data
 
     @model_validator(mode="after")
     def validate_keep_first_vs_max_size(self):

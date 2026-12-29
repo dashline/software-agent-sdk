@@ -1234,3 +1234,65 @@ def test_llm_summarizing_condenser_requires_llm() -> None:
     """LLMSummarizingCondenser raises ValidationError when llm is missing."""
     with pytest.raises(ValidationError):
         LLMSummarizingCondenser()  # type: ignore[call-arg]
+
+
+def test_llm_summarizing_condenser_router_llm_json_roundtrip_with_cipher() -> None:
+    """RouterLLM inside LLMSummarizingCondenser survives JSON + cipher round-trip."""
+    import json
+
+    from pydantic import SecretStr
+
+    from openhands.sdk.agent import Agent, AgentBase
+    from openhands.sdk.llm import RouterLLM
+    from openhands.sdk.utils.cipher import Cipher
+
+    router = RouterLLM(
+        llms_for_routing={
+            "primary": LLM(
+                model="openai/test-primary",
+                base_url="https://example.invalid/v1",
+                api_key=SecretStr("sk-condenser-primary"),
+                usage_id="primary",
+            ),
+            "secondary": LLM(
+                model="openai/test-secondary",
+                base_url="https://example.invalid/v1",
+                api_key=SecretStr("sk-condenser-secondary"),
+                usage_id="secondary",
+            ),
+        }
+    )
+    condenser = LLMSummarizingCondenser(llm=router, max_size=80, keep_first=2)
+    cipher = Cipher(secret_key="condenser-router-cipher-key")
+
+    condenser_json = condenser.model_dump_json(context={"cipher": cipher})
+    raw_condenser = json.loads(condenser_json)
+    assert "llms_for_routing" in raw_condenser["llm"]
+    assert (
+        raw_condenser["llm"]["llms_for_routing"]["primary"]["api_key"]
+        != "sk-condenser-primary"
+    )
+
+    restored_condenser = LLMSummarizingCondenser.model_validate_json(
+        condenser_json, context={"cipher": cipher}
+    )
+    assert isinstance(restored_condenser.llm, RouterLLM)
+    assert restored_condenser.llm.available_routes() == ("primary", "secondary")
+    primary = restored_condenser.llm.llms_for_routing["primary"]
+    assert primary.base_url == "https://example.invalid/v1"
+    assert isinstance(primary.api_key, SecretStr)
+    assert primary.api_key.get_secret_value() == "sk-condenser-primary"
+
+    agent = Agent(llm=router, condenser=condenser, tools=[])
+    agent_json = agent.model_dump_json(context={"cipher": cipher})
+    restored_agent = AgentBase.model_validate_json(
+        agent_json, context={"cipher": cipher}
+    )
+    assert isinstance(restored_agent, Agent)
+    assert isinstance(restored_agent.condenser, LLMSummarizingCondenser)
+    assert isinstance(restored_agent.condenser.llm, RouterLLM)
+    secondary = restored_agent.condenser.llm.llms_for_routing["secondary"]
+    assert secondary.base_url == "https://example.invalid/v1"
+    assert isinstance(secondary.api_key, SecretStr)
+    assert secondary.api_key.get_secret_value() == "sk-condenser-secondary"
+
