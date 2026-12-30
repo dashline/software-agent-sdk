@@ -95,6 +95,11 @@ from openhands.sdk.llm.auth.openai import create_subscription_llm_from_config
 from openhands.sdk.llm.call_context import LLMCallContext, llm_call_context_scope
 from openhands.sdk.llm.exceptions import LLMAuthenticationError
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
+from openhands.sdk.conversation.provenance import (
+    init_provenance_file,
+    provenance_metadata_from_tags,
+    update_provenance_file,
+)
 from openhands.sdk.llm.llm_registry import LLMRegistry
 from openhands.sdk.logger import get_logger
 from openhands.sdk.marketplace.registry import MarketplaceRegistry
@@ -2219,6 +2224,7 @@ class LocalConversation(BaseConversation):
             # within the same batch are silently skipped (first-write-wins),
             # preventing a ValueError when e.g. agent and condenser LLMs were
             # both serialised with usage_id="default".
+            self._wire_provenance_tracking()
             self.llm_registry.subscribe(self._state.stats.register_llm)
             registered = set(self.llm_registry.list_usage_ids())
             for llm in list(self.agent.get_all_llms()):
@@ -2227,6 +2233,51 @@ class LocalConversation(BaseConversation):
                     registered.add(llm.usage_id)
 
             self._agent_ready = True
+
+    def _agent_primary_usage_ids(self) -> set[str]:
+        llm = self.agent.llm
+        ids = {llm.usage_id}
+        if isinstance(llm, RouterLLM):
+            for child in llm.llms_for_routing.values():
+                ids.add(child.usage_id)
+        return ids
+
+    def _wire_provenance_tracking(self) -> None:
+        parent_id, agent_profile = provenance_metadata_from_tags(self._state.tags)
+        initial_model = getattr(self.agent.llm, "model", None)
+        if isinstance(self.agent.llm, RouterLLM):
+            initial_model = None
+        try:
+            init_provenance_file(
+                self._state.id,
+                parent_conversation_id=parent_id,
+                agent_profile=agent_profile,
+                configured_model=initial_model if isinstance(initial_model, str) else None,
+            )
+        except Exception:
+            logger.warning("Failed to initialize provenance file", exc_info=True)
+
+        def _on_provenance(
+            usage_id: str,
+            configured_model: str,
+            header_model: str | None,
+            response_model: str | None,
+        ) -> None:
+            if usage_id not in self._agent_primary_usage_ids():
+                return
+            current_parent, current_profile = provenance_metadata_from_tags(
+                self._state.tags
+            )
+            update_provenance_file(
+                self._state.id,
+                parent_conversation_id=current_parent,
+                agent_profile=current_profile,
+                configured_model=configured_model,
+                header_model=header_model,
+                response_model=response_model,
+            )
+
+        self.llm_registry.set_provenance_callback(_on_provenance)
 
     def _should_initialize_agent_on_send_message(self) -> bool:
         """Return whether send_message() should eagerly initialize the agent.

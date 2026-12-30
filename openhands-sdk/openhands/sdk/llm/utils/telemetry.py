@@ -34,6 +34,7 @@ from openhands.sdk.llm.utils.provider_usage import (
     reported_cost,
     reported_usage_cost,
     response_cost_header,
+    response_model_header,
     response_without_usage_cost,
 )
 from openhands.sdk.logger import get_logger
@@ -248,6 +249,9 @@ class Telemetry(BaseModel):
         default=None
     )
     _stats_update_callback: Callable[[], None] | None = PrivateAttr(default=None)
+    _provenance_callback: Callable[[str, str | None, str | None], None] | None = (
+        PrivateAttr(default=None)
+    )
     _span_cm: Any = PrivateAttr(default=None)
     _span: Any = PrivateAttr(default=None)
 
@@ -301,6 +305,25 @@ class Telemetry(BaseModel):
         """
         self._stats_update_callback = callback
 
+    def set_provenance_callback(
+        self, callback: Callable[[str, str | None, str | None], None] | None
+    ) -> None:
+        """Set a callback notified with ``(configured_model, header_model, response_model)``."""
+        self._provenance_callback = callback
+
+    def notify_provenance(
+        self,
+        *,
+        header_model: str | None = None,
+        response_model: str | None = None,
+    ) -> None:
+        if self._provenance_callback is None:
+            return
+        try:
+            self._provenance_callback(self.model_name, header_model, response_model)
+        except Exception:
+            logger.warning("Provenance update callback failed", exc_info=True)
+
     def notify_stats_update(self) -> None:
         """Tell the stats-update callback, if any, that the metrics changed."""
         if self._stats_update_callback is None:
@@ -326,6 +349,7 @@ class Telemetry(BaseModel):
         provider_info: LLMProvider | None = None,
         *,
         wire_cost_header: ObservedCostHeader | None = None,
+        wire_model_header: str | None = None,
         wire_usage: ResponsesUsageObservation | None = None,
         attempt_id: str | None = None,
         provider_usage: ProviderUsage | None = None,
@@ -392,7 +416,30 @@ class Telemetry(BaseModel):
         self._annotate_span(cost, usage, cost_estimate=cost_estimate)
         self._close_span()
 
-        # 6) notify about stats update
+        # 6) notify about provenance and stats update
+        observed_header_model = (
+            wire_model_header
+            or (provider_usage.header_model if provider_usage is not None else None)
+            or response_model_header(resp)
+            or (response_model_header(raw_resp) if raw_resp is not None else None)
+        )
+        raw_resp_model = getattr(resp, "model", None)
+        observed_response_model = (
+            (
+                provider_usage.model
+                if provider_usage is not None and provider_usage.model
+                else None
+            )
+            or (
+                raw_resp_model
+                if isinstance(raw_resp_model, str) and raw_resp_model
+                else None
+            )
+        )
+        self.notify_provenance(
+            header_model=observed_header_model,
+            response_model=observed_response_model,
+        )
         self.notify_stats_update()
 
         return self.metrics.deep_copy()

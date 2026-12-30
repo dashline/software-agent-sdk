@@ -55,6 +55,11 @@ from openhands.sdk.conversation.event_store import (
 )
 from openhands.sdk.conversation.events_list_base import EventsListBase
 from openhands.sdk.conversation.exceptions import ConversationRunError
+from openhands.sdk.conversation.provenance import init_provenance_file
+from openhands.sdk.conversation.types import (
+    AGENT_PROFILE_TAG_KEY,
+    PARENT_CONVERSATION_TAG_KEY,
+)
 from openhands.sdk.conversation.goal import (
     GoalAsked,
     GoalController,
@@ -288,6 +293,47 @@ def _without_agent_context_secret(
     return agent.model_copy(
         update={"agent_context": context.model_copy(update={"secrets": secrets})}
     )
+
+
+def conversation_state_tags_for_stored(
+    stored: StoredConversation,
+    base_tags: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Return ConversationState tags augmented with server provenance metadata."""
+    tags = dict(stored.tags if base_tags is None else base_tags)
+    if stored.parent_conversation_id is not None:
+        tags[PARENT_CONVERSATION_TAG_KEY] = str(stored.parent_conversation_id)
+    if (
+        stored.launched_agent_profile is not None
+        and stored.launched_agent_profile.name
+    ):
+        tags[AGENT_PROFILE_TAG_KEY] = stored.launched_agent_profile.name
+    return tags
+
+
+def _sync_provenance_state_tags(
+    conversation: LocalConversation, stored: StoredConversation
+) -> None:
+    expected = conversation_state_tags_for_stored(stored, conversation.state.tags)
+    if expected != conversation.state.tags:
+        with conversation.state:
+            conversation.state.tags = expected
+    try:
+        init_provenance_file(
+            stored.id,
+            parent_conversation_id=stored.parent_conversation_id,
+            agent_profile=(
+                stored.launched_agent_profile.name
+                if stored.launched_agent_profile is not None
+                else None
+            ),
+        )
+    except Exception:
+        logger.warning(
+            "Failed to sync provenance metadata for conversation %s",
+            stored.id,
+            exc_info=True,
+        )
 
 
 @dataclass
@@ -1586,7 +1632,7 @@ class EventService:
             secrets=self.stored.secrets,
             cipher=self.cipher,
             hook_config=self.stored.hook_config,
-            tags=self.stored.tags,
+            tags=conversation_state_tags_for_stored(self.stored),
             user_id=self.stored.user_id,
             observability_metadata=self.stored.observability_metadata,
             observability_tags=self.stored.observability_tags,
@@ -1595,6 +1641,7 @@ class EventService:
             mcp_tool_provider=self.mcp_tool_provider,
             mcp_startup_budget=MCP_STARTUP_BUDGET_SECONDS,
         )
+        await asyncio.to_thread(_sync_provenance_state_tags, conversation, self.stored)
 
         conversation.set_confirmation_policy(self.stored.confirmation_policy)
         conversation.set_security_analyzer(self.stored.security_analyzer)

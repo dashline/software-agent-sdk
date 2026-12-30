@@ -35,6 +35,13 @@ PROJECT_TAG_KEY = "project"
 """Tag whose value is the id (hex) of the agent-server project a conversation
 belongs to. The workers a project's coordinator starts get it too."""
 
+PARENT_CONVERSATION_TAG_KEY = "parentconversationid"
+"""Tag whose value is the canonical UUID string of the parent conversation that
+spawned this child conversation."""
+
+AGENT_PROFILE_TAG_KEY = "agentprofile"
+"""Tag whose value is the launched agent profile name for this conversation."""
+
 PROJECTS_OFF_DETAIL = "Projects are turned off"
 """Detail of the 404 every ``/api/projects`` route answers while the user has
 the Projects feature off; project tools recognize it."""

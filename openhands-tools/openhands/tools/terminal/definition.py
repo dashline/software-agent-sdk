@@ -325,11 +325,34 @@ class TerminalTool(ToolDefinition[TerminalAction, TerminalObservation]):
                  of the LLM-facing TerminalAction schema.
         """
         # Import here to avoid circular imports
+        from openhands.sdk.conversation.provenance import (
+            init_provenance_file,
+            provenance_metadata_from_tags,
+            terminal_provenance_env,
+        )
         from openhands.tools.terminal.impl import TerminalExecutor
 
         working_dir = conv_state.workspace.working_dir
         if not os.path.isdir(working_dir):
             raise ValueError(f"working_dir '{working_dir}' is not a valid directory")
+
+        provenance_env = terminal_provenance_env(conv_state)
+        merged_env = (
+            {**provenance_env, **dict(env)} if env is not None else provenance_env
+        )
+        parent_id, agent_profile = provenance_metadata_from_tags(conv_state.tags)
+        configured_model = getattr(conv_state.agent.llm, "model", None)
+        try:
+            init_provenance_file(
+                conv_state.id,
+                parent_conversation_id=parent_id,
+                agent_profile=agent_profile,
+                configured_model=configured_model
+                if isinstance(configured_model, str)
+                else None,
+            )
+        except Exception:
+            pass
 
         # Initialize the executor
         if executor is None:
@@ -339,7 +362,7 @@ class TerminalTool(ToolDefinition[TerminalAction, TerminalObservation]):
                 no_change_timeout_seconds=no_change_timeout_seconds,
                 terminal_type=terminal_type,
                 shell_path=shell_path,
-                env=env,
+                env=merged_env,
                 max_observation_wait_seconds=max_observation_wait_seconds,
                 full_output_save_dir=conv_state.env_observation_persistence_dir,
             )

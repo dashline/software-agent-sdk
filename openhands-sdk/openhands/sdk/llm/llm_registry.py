@@ -14,6 +14,8 @@ logger = get_logger(__name__)
 
 # (log file name, log data, usage ID, model name)
 LogCompletionsCallback = Callable[[str, str, str, str], None]
+# (usage ID, configured model, header model, response model)
+ProvenanceCallback = Callable[[str, str, str | None, str | None], None]
 
 
 class RegistryEvent(BaseModel):
@@ -62,6 +64,7 @@ class LLMRegistry:
         self._sessions: dict[str, LLMSession] = {}
         self._stats_update_callback: Callable[[], None] | None = None
         self._log_completions_callback: LogCompletionsCallback | None = None
+        self._provenance_callback: ProvenanceCallback | None = None
         self.subscriber: Callable[[RegistryEvent], None] | None = None
 
     def subscribe(self, callback: Callable[[RegistryEvent], None]) -> None:
@@ -137,6 +140,32 @@ class LLMRegistry:
 
         telemetry.set_log_completions_callback(log_completion)
 
+    def set_provenance_callback(
+        self, callback: ProvenanceCallback | None
+    ) -> None:
+        """Observe LLM response model headers/names across present and future sessions."""
+        self._provenance_callback = callback
+        for usage_id, session in self._sessions.items():
+            self._apply_provenance_callback(usage_id, session)
+
+    def _apply_provenance_callback(
+        self, usage_id: str, session: LLMSession
+    ) -> None:
+        callback = self._provenance_callback
+        telemetry = session.telemetry
+        if callback is None:
+            telemetry.set_provenance_callback(None)
+            return
+
+        def observe_provenance(
+            configured_model: str,
+            header_model: str | None,
+            response_model: str | None,
+        ) -> None:
+            callback(usage_id, configured_model, header_model, response_model)
+
+        telemetry.set_provenance_callback(observe_provenance)
+
     def add(self, llm: LLM) -> None:
         """Add an LLM instance to the registry.
 
@@ -178,6 +207,8 @@ class LLMRegistry:
                 session.telemetry.set_stats_update_callback(self._stats_update_callback)
             if self._log_completions_callback is not None:
                 self._apply_log_completions_callback(usage_id, session)
+            if self._provenance_callback is not None:
+                self._apply_provenance_callback(usage_id, session)
         llm._join_registry_session(session)
 
         self._usage_to_llm[usage_id] = llm

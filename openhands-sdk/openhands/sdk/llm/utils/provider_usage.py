@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 
 _COST_HEADER = "x-litellm-response-cost"
+_MODEL_HEADER = "x-ide-model"
 AMBIGUOUS_RESPONSES_USAGE = "ambiguous_responses_usage"
 
 
@@ -100,6 +101,17 @@ def observed_cost_header(
     return None
 
 
+def observed_model_header(
+    headers: object, *, name: str = _MODEL_HEADER
+) -> str | None:
+    if isinstance(headers, Mapping):
+        for key, value in headers.items():
+            if isinstance(key, str) and key.lower() == name:
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return None
+
+
 def response_cost_header(
     response: ModelResponse | ResponsesAPIResponse,
 ) -> ObservedCostHeader | None:
@@ -118,6 +130,30 @@ def response_cost_header(
     )
 
 
+def response_model_header(
+    response: object,
+) -> str | None:
+    with suppress(AttributeError):
+        if (header := observed_model_header(response._response_headers)) is not None:  # type: ignore[attr-defined]
+            return header
+    with suppress(AttributeError):
+        if (header := observed_model_header(response.response_headers)) is not None:  # type: ignore[attr-defined]
+            return header
+    try:
+        hidden = response._hidden_params  # type: ignore[attr-defined]
+    except AttributeError:
+        return None
+    if not isinstance(hidden, Mapping):
+        return None
+    return (
+        observed_model_header(hidden.get("headers"))
+        or observed_model_header(
+            hidden.get("additional_headers"), name=f"llm_provider-{_MODEL_HEADER}"
+        )
+        or observed_model_header(hidden.get("additional_headers"))
+    )
+
+
 BodyCostSource = Literal["raw_responses_usage", "parsed_responses_usage"]
 
 
@@ -132,6 +168,7 @@ class ProviderUsage:
 
     response_id: str | None = None
     model: str | None = None
+    header_model: str | None = None
     tokens: dict[str, int] | None = None
     cost: float | None = None
     source: str | None = None

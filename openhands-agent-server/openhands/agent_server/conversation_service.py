@@ -30,6 +30,7 @@ from openhands.agent_server.event_service import (
     LEASE_RENEW_INTERVAL_SECONDS,
     EventService,
     RunSlot,
+    conversation_state_tags_for_stored,
 )
 from openhands.agent_server.exceptions import (
     CredentialBindingActivationRequired,
@@ -2256,7 +2257,9 @@ class ConversationService:
             # Keep the persisted ConversationState update under the state lock so
             # autosave and state-change callbacks observe a consistent mutation.
             state = await event_service.run_state_op(
-                _update_state_tags_sync, state, request.tags
+                _update_state_tags_sync,
+                state,
+                conversation_state_tags_for_stored(event_service.stored, request.tags),
             )
         if budget_updated:
             # base_state.json owns the budget; the event service is loaded

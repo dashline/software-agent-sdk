@@ -21,6 +21,7 @@ from openhands.sdk.llm.exceptions import LLMNoResponseError
 from openhands.sdk.llm.utils.provider_usage import (
     ObservedCostHeader,
     observed_cost_header,
+    observed_model_header,
 )
 
 
@@ -62,6 +63,14 @@ def responses_stream_cost_header(stream: object) -> ObservedCostHeader | None:
         stream, (ResponsesAPIStreamingIterator, SyncResponsesAPIStreamingIterator)
     ):
         return observed_cost_header(stream.response.headers)
+    return None
+
+
+def responses_stream_model_header(stream: object) -> str | None:
+    if isinstance(
+        stream, (ResponsesAPIStreamingIterator, SyncResponsesAPIStreamingIterator)
+    ):
+        return observed_model_header(stream.response.headers)
     return None
 
 

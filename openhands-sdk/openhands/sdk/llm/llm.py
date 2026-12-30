@@ -53,6 +53,7 @@ from openhands.sdk.llm._response_stream import (
     completed_response as get_completed_response,
     response_events,
     responses_stream_cost_header,
+    responses_stream_model_header,
 )
 from openhands.sdk.llm._responses_transport import ResponsesTransport
 from openhands.sdk.llm._tokenizer import (
@@ -1564,12 +1565,16 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         header = responses_stream_cost_header(stream)
         if header is None and wire_usage is not None and transport is not None:
             header = transport.buffered_header
+        model_header = responses_stream_model_header(stream)
+        if model_header is None and transport is not None:
+            model_header = transport.buffered_model_header
         session.telemetry.on_response(
             completed_resp,
             provider_info=self._provider_info,
             attempt_id=attempt_id,
             provider_usage=provider_usage,
             wire_cost_header=header,
+            wire_model_header=model_header,
             wire_usage=wire_usage,
         )
         return completed_resp, provider_usage
@@ -1892,6 +1897,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         session: LLMSession | None = None,
         attempt_id: str | None = None,
         provider_usage: ProviderUsage | None = None,
+        wire_model_header: str | None = None,
         add_summary: bool = True,
     ) -> ModelResponse:
         """Post-process a chat completion response inside the retry boundary.
@@ -1924,6 +1930,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             raw_resp=raw_resp,
             attempt_id=attempt_id,
             provider_usage=provider_usage,
+            wire_model_header=wire_model_header,
             provider_info=self._provider_info,
         )
 
@@ -2131,6 +2138,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 session=session,
                 attempt_id=attempt_id,
                 provider_usage=provider_usage,
+                wire_model_header=transport.header_model,
             )
             return resp, attempt_id, provider_usage
 
@@ -2275,6 +2283,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 session=session,
                 attempt_id=attempt_id,
                 provider_usage=provider_usage,
+                wire_model_header=transport.header_model,
             )
             return resp, attempt_id, provider_usage
 
@@ -2448,6 +2457,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                     attempt_id=attempt_id,
                     provider_usage=provider_usage,
                     wire_cost_header=transport.buffered_header if wire_usage else None,
+                    wire_model_header=transport.buffered_model_header,
                     wire_usage=wire_usage,
                 )
                 return ret, attempt_id, provider_usage
@@ -2661,6 +2671,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                     attempt_id=attempt_id,
                     provider_usage=provider_usage,
                     wire_cost_header=transport.buffered_header if wire_usage else None,
+                    wire_model_header=transport.buffered_model_header,
                     wire_usage=wire_usage,
                 )
                 return ret, attempt_id, provider_usage
@@ -3003,6 +3014,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             assert isinstance(ret, ModelResponse), (
                 f"Expected ModelResponse, got {type(ret)}"
             )
+            if observer is not None:
+                observer.observe_response(ret)
             record_response(ret)
             return ret
 
@@ -3066,6 +3079,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 assert isinstance(ret, ModelResponse), (
                     f"Expected ModelResponse, got {type(ret)}"
                 )
+                if observer is not None:
+                    observer.observe_response(ret)
                 record_response(ret)
                 return ret
 

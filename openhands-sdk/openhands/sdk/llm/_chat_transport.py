@@ -9,9 +9,25 @@ from openai.types.chat import ChatCompletionChunk
 
 from openhands.sdk.llm.utils.provider_usage import (
     ProviderUsage,
+    observed_model_header,
     reported_token_fields,
     reported_usage_cost,
+    response_model_header,
 )
+
+
+def _stream_model_header(stream: object) -> str | None:
+    for attr in ("_response_headers", "response_headers"):
+        header = observed_model_header(getattr(stream, attr, None))
+        if header is not None:
+            return header
+    completion_stream = getattr(stream, "completion_stream", None)
+    for owner in (completion_stream, stream):
+        response = getattr(owner, "response", None)
+        header = observed_model_header(getattr(response, "headers", None))
+        if header is not None:
+            return header
+    return None
 
 
 @dataclass(slots=True)
@@ -19,12 +35,21 @@ class ChatTransport:
     on_body: Callable[[str], None] | None = None
     _response_id: str | None = None
     _model: str | None = None
+    _header_model: str | None = None
     _usage: dict[str, Any] | None = None
     _source: str | None = None
     _id_conflict: bool = False
     _model_conflict: bool = False
     _usage_conflict: bool = False
     _stream_counts: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def header_model(self) -> str | None:
+        return self._header_model
+
+    def observe_response(self, response: object) -> None:
+        if self._header_model is None:
+            self._header_model = response_model_header(response)
 
     def observe_request(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         if kwargs.get("stream"):
@@ -58,6 +83,8 @@ class ChatTransport:
         self._source = "raw_chat_usage"
 
     def observe_stream(self, stream: object) -> None:
+        if self._header_model is None:
+            self._header_model = _stream_model_header(stream)
         if type(stream) is not CustomStreamWrapper or "chunk_creator" in vars(stream):
             return
         try:
@@ -112,6 +139,7 @@ class ChatTransport:
         mismatch = self._response_id and response_id != self._response_id
         if self._id_conflict or (mismatch and self._source != "raw_chat_usage"):
             return ProviderUsage(
+                header_model=self._header_model,
                 stream_id_conflict=True,
                 stream_model_conflict=self._model_conflict,
                 stream_usage_conflict=self._usage_conflict,
@@ -122,6 +150,7 @@ class ChatTransport:
         return ProviderUsage(
             response_id=response_id,
             model=None if self._model_conflict else self._model,
+            header_model=self._header_model,
             stream_model_conflict=self._model_conflict,
             stream_usage_conflict=self._usage_conflict,
             source=self._source if usage is not None else None,

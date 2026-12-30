@@ -474,6 +474,10 @@ class LaunchedAgentProfile(BaseModel):
     agent_profile_id: UUID = Field(
         description="Stable id of the agent profile that launched the conversation.",
     )
+    name: str | None = Field(
+        default=None,
+        description="Human-readable name of the agent profile at launch time.",
+    )
     revision: int = Field(
         ge=0,
         description="Revision of the agent profile at launch time.",

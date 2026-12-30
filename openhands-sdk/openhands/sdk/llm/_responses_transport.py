@@ -26,6 +26,7 @@ from openhands.sdk.llm.utils.provider_usage import (
     ResponsesUsageObservation,
     matches_responses_wire_id,
     observed_cost_header,
+    observed_model_header,
     responses_buffered_usage,
     responses_stream_usage,
 )
@@ -61,6 +62,7 @@ class ResponsesTransport:
     usage: ResponsesUsageObservation | None = None
     buffered: bool = False
     buffered_header: ObservedCostHeader | None = None
+    buffered_model_header: str | None = None
 
     def with_observed_client(
         self, kwargs: dict[str, Any], *, use_async: bool
@@ -100,6 +102,7 @@ class ResponsesTransport:
         self.usage = None
         self.buffered = False
         self.buffered_header = None
+        self.buffered_model_header = None
         if (
             not response.is_success
             or not response.is_stream_consumed
@@ -109,6 +112,7 @@ class ResponsesTransport:
             return
         parse_json = WeakMethod(response.json)
         header = observed_cost_header(response.headers)
+        model_header = observed_model_header(response.headers)
 
         def observe_json(**kwargs: Any) -> Any:
             parse = parse_json()
@@ -119,6 +123,7 @@ class ResponsesTransport:
             )
             self.buffered = self.usage is not None
             self.buffered_header = header
+            self.buffered_model_header = model_header
             return body
 
         # Observe the adapter's JSON read before it coerces usage fields.

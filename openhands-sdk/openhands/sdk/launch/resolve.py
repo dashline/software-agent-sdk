@@ -151,6 +151,7 @@ def resolve(
         settings=settings,
         profile=LaunchedAgentProfile(
             agent_profile_id=profile.id,
+            name=profile.name,
             revision=profile.revision,
             secret_refs=profile.secret_refs,
             integration_refs=profile.integration_refs,
