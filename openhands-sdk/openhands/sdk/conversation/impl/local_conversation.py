@@ -29,7 +29,10 @@ from openhands.sdk.conversation.state import (
     ConversationState,
 )
 from openhands.sdk.conversation.stuck_detector import StuckDetector
-from openhands.sdk.conversation.title_utils import generate_conversation_title
+from openhands.sdk.conversation.title_utils import (
+    generate_conversation_title,
+    isolate_title_llm,
+)
 from openhands.sdk.conversation.turn_pickup import (
     SOCKET_ENV,
     send_turn_finished,
@@ -4175,7 +4178,10 @@ class LocalConversation(BaseConversation):
         Raises:
             ValueError: If no user messages are found in the conversation.
         """
-        effective_llm = llm if llm is not None else self.agent.llm
+        effective_llm = isolate_title_llm(
+            llm if llm is not None else self.agent.llm,
+            reserved_usage_ids=self._agent_primary_usage_ids(),
+        )
         return generate_conversation_title(
             events=self._state.active_branch(),
             llm=effective_llm,

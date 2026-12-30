@@ -1,12 +1,12 @@
 """Utility functions for generating conversation titles."""
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Final
 
 from openhands.sdk.event import MessageEvent
 from openhands.sdk.event.base import Event
-from openhands.sdk.llm import LLM, Message, TextContent
+from openhands.sdk.llm import LLM, Message, RouterLLM, TextContent
 from openhands.sdk.llm.call_context import LLMCallContext
 from openhands.sdk.logger import get_logger
 
@@ -16,6 +16,48 @@ logger = get_logger(__name__)
 
 CONVERSATION_CONTENT_PLACEHOLDER: Final[str] = "{conversation_content}"
 MAX_LENGTH_PLACEHOLDER: Final[str] = "{max_length}"
+TITLE_LLM_USAGE_ID: Final[str] = "title-generator"
+
+
+def isolate_title_llm(
+    llm: LLM,
+    *,
+    reserved_usage_ids: Collection[str] | None = None,
+) -> LLM:
+    """Isolate a title-generation LLM so it never shares an agent primary session.
+
+    Preserves the ``"acp-managed"`` sentinel (skipped by
+    ``generate_title_from_message``) and any dedicated caller-supplied
+    ``usage_id`` that does not collide with ``reserved_usage_ids`` or
+    ``"default"``.
+    """
+    if not isinstance(llm, LLM) or llm.usage_id == "acp-managed":
+        return llm
+    reserved = set(reserved_usage_ids) if reserved_usage_ids is not None else set()
+    reserved.add("default")
+    if isinstance(llm, RouterLLM):
+        isolated_children = {
+            name: (
+                child.model_copy(update={"usage_id": f"{TITLE_LLM_USAGE_ID}:{name}"})
+                if isinstance(child, LLM) and child.usage_id in reserved
+                else child
+            )
+            for name, child in llm.llms_for_routing.items()
+        }
+        new_uid = TITLE_LLM_USAGE_ID if llm.usage_id in reserved else llm.usage_id
+        if new_uid == llm.usage_id and all(
+            isolated_children[k] is llm.llms_for_routing[k] for k in isolated_children
+        ):
+            return llm
+        return llm.model_copy(
+            update={
+                "usage_id": new_uid,
+                "llms_for_routing": isolated_children,
+            }
+        )
+    if llm.usage_id not in reserved:
+        return llm
+    return llm.model_copy(update={"usage_id": TITLE_LLM_USAGE_ID})
 
 
 def extract_message_text(event: MessageEvent) -> str | None:
@@ -130,7 +172,13 @@ def generate_title_with_llm(
             ),
         ]
 
-        response = llm.generate(
+        reserved = (
+            set(call_context.sessions.keys())
+            if call_context is not None and call_context.sessions is not None
+            else None
+        )
+        effective_llm = isolate_title_llm(llm, reserved_usage_ids=reserved)
+        response = effective_llm.generate(
             messages,
             store=False,
             call_context=call_context,

@@ -388,3 +388,85 @@ def test_local_conversation_writes_provenance_and_ignores_auxiliary_llm(
         "served_model": "muse-v2",
         "prior_models": ["qwen4-35b-a3b"],
     }
+
+
+def test_generate_title_with_default_usage_id_does_not_pollute_provenance(
+    infer_header_provider, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from openhands.sdk.conversation.title_utils import generate_title_from_message
+
+    monkeypatch.setenv(PROVENANCE_DIR_ENV, str(tmp_path / "prov"))
+    base_url, plan = infer_header_provider
+    plan.extend(
+        [
+            ("muse-glimmer-1.5-30b-1m", "muse-glimmer-1.5-30b-1m"),
+            ("qwen4-35b-a3b", "qwen4-35b-a3b"),
+            ("qwen4-35b-a3b", "qwen4-35b-a3b"),
+            ("muse-glimmer-1.5-30b-1m", "muse-glimmer-1.5-30b-1m"),
+        ]
+    )
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    conv_id = uuid4()
+
+    agent_llm = LLM(
+        model="openai/muse-glimmer-1.5-30b-1m",
+        usage_id="default",
+        api_key=SecretStr("synthetic-only"),
+        base_url=base_url,
+        stream=False,
+        num_retries=0,
+        max_output_tokens=16,
+    )
+    title_llm = LLM(
+        model="openai/qwen4-35b-a3b",
+        usage_id="default",
+        api_key=SecretStr("synthetic-only"),
+        base_url=base_url,
+        stream=False,
+        num_retries=0,
+        max_output_tokens=16,
+    )
+    agent = Agent(llm=agent_llm, tools=[])
+    conversation = Conversation(
+        agent=agent,
+        workspace=str(workspace),
+        conversation_id=conv_id,
+        visualizer=None,
+        tags={AGENT_PROFILE_TAG_KEY: "default"},
+    )
+    conversation._ensure_agent_ready()
+
+    user_msg = Message(role="user", content=[TextContent(text="Refactor helper")])
+    conversation.send_message(user_msg)
+
+    # Turn 1 by main agent LLM.
+    agent_llm.completion([user_msg], call_context=conversation.get_llm_call_context())
+
+    # Title generation via LocalConversation.generate_title with usage_id="default".
+    title_a = conversation.generate_title(llm=title_llm)
+    assert title_a
+
+    # Auto-title path via generate_title_from_message with conversation call_context.
+    title_b = generate_title_from_message(
+        "Refactor helper",
+        title_llm,
+        call_context=conversation.get_llm_call_context(),
+    )
+    assert title_b
+
+    # Turn 2 by main agent LLM — previously rotated qwen4-35b-a3b into prior_models.
+    agent_llm.completion([user_msg], call_context=conversation.get_llm_call_context())
+
+    data = json.loads(provenance_file_path(conv_id).read_text(encoding="utf-8"))
+    assert data == {
+        "harness": "openhands",
+        "conversation_id": str(conv_id),
+        "parent_conversation_id": None,
+        "agent_profile": "default",
+        "configured_model": "openai/muse-glimmer-1.5-30b-1m",
+        "route": None,
+        "served_model": "muse-glimmer-1.5-30b-1m",
+        "prior_models": [],
+    }

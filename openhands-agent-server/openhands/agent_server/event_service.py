@@ -83,7 +83,10 @@ from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
     ConversationState,
 )
-from openhands.sdk.conversation.title_utils import generate_conversation_title
+from openhands.sdk.conversation.title_utils import (
+    generate_conversation_title,
+    isolate_title_llm,
+)
 from openhands.sdk.conversation.types import (
     GOAL_LOOP_SENDER,
     ConversationCallbackType,
@@ -2797,14 +2800,13 @@ class EventService:
         if conversation is None:
             raise ServiceInactive()
 
-        resolved_llm = llm
+        resolved_llm = None
         if llm is not None:
-            usage_id = llm.usage_id
-            try:
-                resolved_llm = conversation.llm_registry.get(usage_id)
-            except KeyError:
-                conversation.llm_registry.add(llm)
-                resolved_llm = llm
+            resolved_llm = isolate_title_llm(
+                llm, reserved_usage_ids=conversation._agent_primary_usage_ids()
+            )
+            if resolved_llm.usage_id != "acp-managed":
+                conversation.llm_registry.add(resolved_llm)
 
         title = await self._run_title(
             partial(conversation.generate_title, resolved_llm, max_length),
